@@ -85,7 +85,7 @@ private suspend fun handleCreateRoom(
     session.send(Frame.Text(wsJson.encodeToString(response)))
 
     // Also send room_joined to give the host the full room state
-    session.send(Frame.Text(wsJson.encodeToString(room.toJoinedMessage())))
+    session.send(Frame.Text(wsJson.encodeToString(room.toJoinedMessage(roomService.now()))))
 }
 
 private suspend fun handleJoinRoom(
@@ -106,7 +106,7 @@ private suspend fun handleJoinRoom(
     logger.info("User joined room: roomId=${room.id}, userName=${message.userName}, userCount=${room.users.size}")
 
     // Send room state to the joining user
-    session.send(Frame.Text(wsJson.encodeToString(room.toJoinedMessage())))
+    session.send(Frame.Text(wsJson.encodeToString(room.toJoinedMessage(roomService.now()))))
 
     // Notify other users in the room
     val userJoinedMessage = UserJoinedMessage(
@@ -120,20 +120,28 @@ private suspend fun handleJoinRoom(
 private suspend fun handleVideoUpdate(roomService: RoomService, userId: String, message: VideoUpdateMessage) {
     val room = roomService.updateState(userId, message.state, message.currentTime) ?: return
 
+    val syncMessage = synchronized(room) {
+        val now = roomService.now()
+        SyncUpdateMessage(
+            state = room.currentState,
+            currentTime = room.currentTime,
+            fromUserId = userId,
+            updatedAt = room.updatedAt,
+            serverTime = now,
+            version = room.stateVersion
+        )
+    }
+
     logger.debug(
-        "Video update: roomId={}, userId={}, state={}, time={}",
+        "Video update: roomId={}, userId={}, state={}, time={}, version={}",
         room.id,
         userId,
-        message.state,
-        message.currentTime
+        syncMessage.state,
+        syncMessage.currentTime,
+        syncMessage.version
     )
 
     // Broadcast to other users
-    val syncMessage = SyncUpdateMessage(
-        state = message.state,
-        currentTime = message.currentTime,
-        fromUserId = userId
-    )
     broadcastToRoom(room, wsJson.encodeToString(syncMessage), excludeUserId = userId)
 }
 
@@ -160,11 +168,17 @@ private suspend fun handleNavigate(
             broadcastToRoom(room, wsJson.encodeToString(navigateMessage))
 
             // Tell everyone the room was reset for the new video
-            val syncReset = SyncUpdateMessage(
-                state = room.currentState,
-                currentTime = room.currentTime,
-                fromUserId = userId
-            )
+            val syncReset = synchronized(room) {
+                val now = roomService.now()
+                SyncUpdateMessage(
+                    state = room.currentState,
+                    currentTime = room.currentTime,
+                    fromUserId = userId,
+                    updatedAt = room.updatedAt,
+                    serverTime = now,
+                    version = room.stateVersion
+                )
+            }
             broadcastToRoom(room, wsJson.encodeToString(syncReset))
         }
     }
@@ -187,13 +201,18 @@ private suspend fun handleDisconnect(roomService: RoomService, userId: String) {
     broadcastToRoom(room, wsJson.encodeToString(leftMessage))
 }
 
-private fun Room.toJoinedMessage() = RoomJoinedMessage(
-    roomId = id,
-    platform = platform,
-    state = currentState,
-    currentTime = currentTime,
-    users = users.values.map { it.toDto() }
-)
+private fun Room.toJoinedMessage(now: Long): RoomJoinedMessage = synchronized(this) {
+    RoomJoinedMessage(
+        roomId = id,
+        platform = platform,
+        state = currentState,
+        currentTime = liveTime(now),
+        users = users.values.map { it.toDto() },
+        updatedAt = now,
+        serverTime = now,
+        version = stateVersion
+    )
+}
 
 private suspend fun broadcastToRoom(
     room: Room,

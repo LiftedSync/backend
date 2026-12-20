@@ -353,4 +353,92 @@ class RoomRoutesTest {
             assertEquals(2, roomService.getAllRooms().single().users.size)
         }
     }
+
+    @Test
+    fun `sync_update includes monotonic version and timestamps`() = websocketTest { client ->
+        val roomIdDeferred = CompletableDeferred<String>()
+        val guestJoined = CompletableDeferred<Unit>()
+
+        coroutineScope {
+            val hostJob = launch {
+                client.webSocket("/ws") {
+                    send(Frame.Text("""{"type":"create_room","userName":"Host","platform":"youtube"}"""))
+                    val created = wsJson.decodeFromString<RoomCreatedMessage>((incoming.receive() as Frame.Text).readText())
+                    roomIdDeferred.complete(created.roomId)
+                    incoming.receive() // room_joined
+                    incoming.receive() // user_joined
+                    guestJoined.complete(Unit)
+
+                    send(Frame.Text("""{"type":"video_update","state":"playing","currentTime":10.0}"""))
+                    send(Frame.Text("""{"type":"video_update","state":"paused","currentTime":15.0}"""))
+                    delay(100.milliseconds)
+                }
+            }
+
+            val guestJob = launch {
+                val roomId = roomIdDeferred.await()
+                client.webSocket("/ws") {
+                    send(Frame.Text("""{"type":"join_room","roomId":"$roomId","userName":"Guest"}"""))
+                    val joined = wsJson.decodeFromString<RoomJoinedMessage>((incoming.receive() as Frame.Text).readText())
+                    assertEquals(0L, joined.version)
+                    assertTrue(joined.serverTime > 0L)
+
+                    guestJoined.await()
+
+                    val update1 = wsJson.decodeFromString<SyncUpdateMessage>((incoming.receive() as Frame.Text).readText())
+                    val update2 = wsJson.decodeFromString<SyncUpdateMessage>((incoming.receive() as Frame.Text).readText())
+
+                    assertEquals(1L, update1.version)
+                    assertEquals(2L, update2.version)
+                    assertTrue(update1.updatedAt > 0L)
+                    assertTrue(update1.serverTime >= update1.updatedAt)
+                    assertTrue(update2.updatedAt >= update1.updatedAt)
+                }
+            }
+
+            hostJob.join()
+            guestJob.join()
+        }
+    }
+
+    @Test
+    fun `late joiner receives live elapsed time for playing room`() = websocketTest { client ->
+        val roomIdDeferred = CompletableDeferred<String>()
+        val playingStarted = CompletableDeferred<Unit>()
+        val guestChecked = CompletableDeferred<Unit>()
+
+        coroutineScope {
+            val hostJob = launch {
+                client.webSocket("/ws") {
+                    send(Frame.Text("""{"type":"create_room","userName":"Host","platform":"youtube"}"""))
+                    val created = wsJson.decodeFromString<RoomCreatedMessage>((incoming.receive() as Frame.Text).readText())
+                    roomIdDeferred.complete(created.roomId)
+                    incoming.receive() // room_joined
+
+                    send(Frame.Text("""{"type":"video_update","state":"playing","currentTime":100.0}"""))
+                    delay(250.milliseconds)
+                    playingStarted.complete(Unit)
+
+                    guestChecked.await()
+                }
+            }
+
+            val guestJob = launch {
+                val roomId = roomIdDeferred.await()
+                playingStarted.await()
+                client.webSocket("/ws") {
+                    send(Frame.Text("""{"type":"join_room","roomId":"$roomId","userName":"LateGuest"}"""))
+                    val joined = wsJson.decodeFromString<RoomJoinedMessage>((incoming.receive() as Frame.Text).readText())
+
+                    assertEquals(VideoState.PLAYING, joined.state)
+                    assertTrue(joined.currentTime >= 100.2, "Expected live time >= 100.2, got ${joined.currentTime}")
+                    assertEquals(1L, joined.version)
+                    guestChecked.complete(Unit)
+                }
+            }
+
+            hostJob.join()
+            guestJob.join()
+        }
+    }
 }

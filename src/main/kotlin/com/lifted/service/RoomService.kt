@@ -8,9 +8,13 @@ import com.lifted.data.model.matchesUrl
 import io.ktor.websocket.*
 import java.util.concurrent.ConcurrentHashMap
 
-class RoomService {
+class RoomService(
+    private val clock: () -> Long = System::currentTimeMillis
+) {
     private val rooms = ConcurrentHashMap<String, Room>()
     private val userToRoom = ConcurrentHashMap<String, String>()
+
+    fun now(): Long = clock()
 
     private companion object {
         const val ROOM_CODE_LENGTH = 4
@@ -29,7 +33,8 @@ class RoomService {
                 id = generateRoomCode(),
                 platform = platform,
                 hostId = hostId,
-                currentTime = currentTime
+                currentTime = currentTime,
+                updatedAt = clock()
             )
             room.users[hostId] = User(hostId, hostName, session)
             if (rooms.putIfAbsent(room.id, room) == null) {
@@ -69,8 +74,12 @@ class RoomService {
     /** Sets the playback state of the user's room. Returns the room, or null if the user is not in one. */
     fun updateState(userId: String, state: VideoState, currentTime: Double): Room? {
         val room = getRoomForUser(userId) ?: return null
-        room.currentState = state
-        room.currentTime = currentTime
+        synchronized(room) {
+            room.currentState = state
+            room.currentTime = currentTime
+            room.updatedAt = clock()
+            room.stateVersion++
+        }
         return room
     }
 
@@ -79,8 +88,12 @@ class RoomService {
         val room = getRoomForUser(userId) ?: return NavigateResult.NotInRoom
         if (!room.platform.matchesUrl(url)) return NavigateResult.InvalidUrl(room.platform)
 
-        room.currentState = VideoState.PAUSED
-        room.currentTime = 0.0
+        synchronized(room) {
+            room.currentState = VideoState.PAUSED
+            room.currentTime = 0.0
+            room.updatedAt = clock()
+            room.stateVersion++
+        }
         return NavigateResult.Success(room)
     }
 

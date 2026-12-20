@@ -250,4 +250,43 @@ class RoomServiceTest {
         assertEquals(2, roomService.getRoomCount())
         assertEquals(setOf(first.id, second.id), roomService.getAllRooms().map { it.id }.toSet())
     }
+
+    @Test
+    fun `liveTime advances while playing and stays fixed while paused`() {
+        var now = 10_000L
+        val timedService = RoomService(clock = { now })
+        val room = timedService.createRoom(hostId, "Host", Platform.YOUTUBE, mockSession(), currentTime = 10.0)
+
+        now = 15_000L
+        assertEquals(10.0, room.liveTime(now), 0.001)
+
+        timedService.updateState(hostId, VideoState.PLAYING, 20.0)
+        assertEquals(15_000L, room.updatedAt)
+        assertEquals(1L, room.stateVersion)
+
+        now = 18_500L
+        assertEquals(23.5, room.liveTime(now), 0.001)
+
+        timedService.updateState(hostId, VideoState.PAUSED, 23.5)
+        assertEquals(18_500L, room.updatedAt)
+        assertEquals(2L, room.stateVersion)
+
+        now = 25_000L
+        assertEquals(23.5, room.liveTime(now), 0.001)
+    }
+
+    @Test
+    fun `navigate increments stateVersion and updates timestamp`() {
+        var now = 5_000L
+        val timedService = RoomService(clock = { now })
+        val room = timedService.createRoom(hostId, "Host", Platform.YOUTUBE, mockSession())
+        assertEquals(0L, room.stateVersion)
+
+        now = 9_000L
+        timedService.navigate(hostId, "https://youtube.com/watch?v=next")
+
+        assertEquals(1L, room.stateVersion)
+        assertEquals(9_000L, room.updatedAt)
+        assertEquals(0.0, room.liveTime(12_000L), 0.001)
+    }
 }

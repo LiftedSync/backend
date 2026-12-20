@@ -58,7 +58,10 @@ data class RoomJoinedMessage(
     val platform: Platform,
     val state: VideoState,
     val currentTime: Double,
-    val users: List<UserDto>
+    val users: List<UserDto>,
+    val updatedAt: Long = 0L,
+    val serverTime: Long = 0L,
+    val version: Long = 0L
 )
 
 @Serializable
@@ -72,7 +75,10 @@ data class SyncUpdateMessage(
     val type: String = "sync_update",
     val state: VideoState,
     val currentTime: Double,
-    val fromUserId: String
+    val fromUserId: String,
+    val updatedAt: Long = 0L,
+    val serverTime: Long = 0L,
+    val version: Long = 0L
 )
 
 @Serializable
