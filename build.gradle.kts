@@ -15,6 +15,14 @@ application {
     mainClass = "io.ktor.server.netty.EngineMain"
 }
 
+kotlin {
+    jvmToolchain(25)
+}
+
+tasks.test {
+    jvmArgs("-XX:+EnableDynamicAgentLoading")
+}
+
 tasks.named<ProcessResources>("processResources") {
     filesMatching("application.yaml") {
         expand("appVersion" to project.version)
