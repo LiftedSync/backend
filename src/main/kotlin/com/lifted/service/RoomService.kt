@@ -18,8 +18,16 @@ class RoomService(
 
     private companion object {
         const val ROOM_CODE_LENGTH = 4
+        const val MAX_USERNAME_LENGTH = 32
+        const val MAX_URL_LENGTH = 2048
         val ROOM_CODE_CHARS = 'A'..'Z'
     }
+
+    private fun sanitizeTime(time: Double): Double =
+        if (time.isFinite()) time.coerceAtLeast(0.0) else 0.0
+
+    private fun sanitizeUserName(name: String): String =
+        name.trim().take(MAX_USERNAME_LENGTH).ifEmpty { "Guest" }
 
     fun createRoom(
         hostId: String,
@@ -28,15 +36,17 @@ class RoomService(
         session: WebSocketSession,
         currentTime: Double = 0.0
     ): Room {
+        val cleanName = sanitizeUserName(hostName)
+        val cleanTime = sanitizeTime(currentTime)
         while (true) {
             val room = Room(
                 id = generateRoomCode(),
                 platform = platform,
                 hostId = hostId,
-                currentTime = currentTime,
+                currentTime = cleanTime,
                 updatedAt = clock()
             )
-            room.users[hostId] = User(hostId, hostName, session)
+            room.users[hostId] = User(hostId, cleanName, session)
             if (rooms.putIfAbsent(room.id, room) == null) {
                 userToRoom[hostId] = room.id
                 return room
@@ -47,8 +57,9 @@ class RoomService(
     /** Joins the room with [roomId] (case-insensitive). Returns null if the room does not exist. */
     fun joinRoom(roomId: String, userId: String, userName: String, session: WebSocketSession): Room? {
         val id = roomId.uppercase()
+        val cleanName = sanitizeUserName(userName)
         val room = rooms.computeIfPresent(id) { _, room ->
-            room.users[userId] = User(userId, userName, session)
+            room.users[userId] = User(userId, cleanName, session)
             room
         } ?: return null
         userToRoom[userId] = id
@@ -74,9 +85,10 @@ class RoomService(
     /** Sets the playback state of the user's room. Returns the room, or null if the user is not in one. */
     fun updateState(userId: String, state: VideoState, currentTime: Double): Room? {
         val room = getRoomForUser(userId) ?: return null
+        val cleanTime = sanitizeTime(currentTime)
         synchronized(room) {
             room.currentState = state
-            room.currentTime = currentTime
+            room.currentTime = cleanTime
             room.updatedAt = clock()
             room.stateVersion++
         }
@@ -86,7 +98,9 @@ class RoomService(
     /** Switches the user's room to [url] and resets playback to paused at 0:00. */
     fun navigate(userId: String, url: String): NavigateResult {
         val room = getRoomForUser(userId) ?: return NavigateResult.NotInRoom
-        if (!room.platform.matchesUrl(url)) return NavigateResult.InvalidUrl(room.platform)
+        if (url.length > MAX_URL_LENGTH || !room.platform.matchesUrl(url)) {
+            return NavigateResult.InvalidUrl(room.platform)
+        }
 
         synchronized(room) {
             room.currentState = VideoState.PAUSED
@@ -105,12 +119,15 @@ class RoomService(
         currentTime: Double = 0.0
     ): ChangePlatformResult {
         val room = getRoomForUser(userId) ?: return ChangePlatformResult.NotInRoom
-        if (!platform.matchesUrl(url)) return ChangePlatformResult.InvalidUrl(platform)
+        if (url.length > MAX_URL_LENGTH || !platform.matchesUrl(url)) {
+            return ChangePlatformResult.InvalidUrl(platform)
+        }
 
+        val cleanTime = sanitizeTime(currentTime)
         synchronized(room) {
             room.platform = platform
             room.currentState = VideoState.PAUSED
-            room.currentTime = currentTime.coerceAtLeast(0.0)
+            room.currentTime = cleanTime
             room.updatedAt = clock()
             room.stateVersion++
         }

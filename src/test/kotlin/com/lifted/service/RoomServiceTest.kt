@@ -122,7 +122,7 @@ class RoomServiceTest {
         roomService.joinRoom(room.id, joinerId, "Joiner", mockSession())
         assertEquals(2, room.users.size)
 
-        val (leftRoom, leftUser) = assertNotNull(roomService.leaveRoom(joinerId))
+        val [leftRoom, leftUser] = assertNotNull(roomService.leaveRoom(joinerId))
 
         assertEquals("Joiner", leftUser.name)
         assertEquals(1, leftRoom.users.size)
@@ -365,5 +365,39 @@ class RoomServiceTest {
         assertEquals(9_000L, room.updatedAt)
         assertEquals(Platform.PRIMEVIDEO, room.platform)
         assertEquals(25.0, room.liveTime(12_000L), 0.001)
+    }
+
+    @Test
+    fun `sanitizes non-finite currentTime to zero across operations`() {
+        val room = roomService.createRoom(hostId, "Host", Platform.YOUTUBE, mockSession(), currentTime = Double.NaN)
+        assertEquals(0.0, room.currentTime)
+
+        roomService.updateState(hostId, VideoState.PLAYING, Double.POSITIVE_INFINITY)
+        assertEquals(0.0, room.currentTime)
+
+        roomService.changePlatform(hostId, Platform.NETFLIX, "https://www.netflix.com/watch/1", Double.NEGATIVE_INFINITY)
+        assertEquals(0.0, room.currentTime)
+    }
+
+    @Test
+    fun `sanitizes blank and overly long usernames`() {
+        val longName = "A".repeat(100)
+        val room = roomService.createRoom(hostId, "   $longName   ", Platform.YOUTUBE, mockSession())
+        assertEquals(32, room.users[hostId]?.name?.length)
+
+        roomService.joinRoom(room.id, joinerId, "   ", mockSession())
+        assertEquals("Guest", room.users[joinerId]?.name)
+    }
+
+    @Test
+    fun `rejects overly long URLs on navigate and changePlatform`() {
+        roomService.createRoom(hostId, "Host", Platform.YOUTUBE, mockSession())
+        val longUrl = "https://www.youtube.com/watch?v=" + "a".repeat(3000)
+
+        assertEquals(NavigateResult.InvalidUrl(Platform.YOUTUBE), roomService.navigate(hostId, longUrl))
+        assertEquals(
+            ChangePlatformResult.InvalidUrl(Platform.YOUTUBE),
+            roomService.changePlatform(hostId, Platform.YOUTUBE, longUrl)
+        )
     }
 }

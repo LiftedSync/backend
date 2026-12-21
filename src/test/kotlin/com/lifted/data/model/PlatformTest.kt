@@ -32,4 +32,15 @@ class PlatformTest {
         assertTrue(Platform.PRIMEVIDEO.matchesUrl("https://www.amazon.de/gp/video/detail/1"))
         assertFalse(Platform.PRIMEVIDEO.matchesUrl("https://www.amazon.de/dp/B000"))
     }
+
+    @Test
+    fun `rejects spoofed hosts and non-http schemes`() {
+        assertFalse(Platform.YOUTUBE.matchesUrl("https://evil.com/?youtube.com"))
+        assertFalse(Platform.YOUTUBE.matchesUrl("https://youtube.com.evil.com/watch?v=1"))
+        assertFalse(Platform.YOUTUBE.matchesUrl("https://notyoutube.com/watch?v=1"))
+        assertFalse(Platform.YOUTUBE.matchesUrl("javascript:alert('youtube.com')"))
+        assertFalse(Platform.NETFLIX.matchesUrl("ftp://www.netflix.com/watch/1"))
+        assertFalse(Platform.PRIMEVIDEO.matchesUrl("https://evil.com/amazon.de/gp/video/1"))
+        assertFalse(Platform.CRUNCHYROLL.matchesUrl("not a url"))
+    }
 }

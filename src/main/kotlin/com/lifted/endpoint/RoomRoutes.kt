@@ -107,14 +107,15 @@ private suspend fun handleJoinRoom(
         return
     }
 
-    logger.info("User joined room: roomId=${room.id}, userName=${message.userName}, userCount=${room.users.size}")
+    val joinedName = room.users[userId]?.name ?: message.userName
+    logger.info("User joined room: roomId=${room.id}, userName=$joinedName, userCount=${room.users.size}")
 
     // Send room state to the joining user
     session.send(Frame.Text(wsJson.encodeToString(room.toJoinedMessage(roomService.now()))))
 
     // Notify other users in the room
     val userJoinedMessage = UserJoinedMessage(
-        userName = message.userName,
+        userName = joinedName,
         userCount = room.users.size,
         users = room.users.values.map { it.toDto() }
     )
