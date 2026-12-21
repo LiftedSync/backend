@@ -289,4 +289,81 @@ class RoomServiceTest {
         assertEquals(9_000L, room.updatedAt)
         assertEquals(0.0, room.liveTime(12_000L), 0.001)
     }
+
+    @Test
+    fun `changePlatform updates platform and pauses at currentTime`() {
+        val room = roomService.createRoom(hostId, "TestHost", Platform.YOUTUBE, mockSession(), currentTime = 120.0)
+        roomService.updateState(hostId, VideoState.PLAYING, 130.0)
+
+        val result = roomService.changePlatform(
+            userId = hostId,
+            platform = Platform.NETFLIX,
+            url = "https://www.netflix.com/watch/123",
+            currentTime = 45.5
+        )
+
+        assertIs<ChangePlatformResult.Success>(result)
+        assertEquals(room.id, result.room.id)
+        assertEquals(Platform.NETFLIX, room.platform)
+        assertEquals(VideoState.PAUSED, room.currentState)
+        assertEquals(45.5, room.currentTime)
+    }
+
+    @Test
+    fun `changePlatform clamps negative currentTime to zero`() {
+        val room = roomService.createRoom(hostId, "TestHost", Platform.YOUTUBE, mockSession())
+
+        val result = roomService.changePlatform(
+            userId = hostId,
+            platform = Platform.CRUNCHYROLL,
+            url = "https://www.crunchyroll.com/watch/abc",
+            currentTime = -10.0
+        )
+
+        assertIs<ChangePlatformResult.Success>(result)
+        assertEquals(Platform.CRUNCHYROLL, room.platform)
+        assertEquals(0.0, room.currentTime)
+    }
+
+    @Test
+    fun `changePlatform with non-matching URL changes nothing`() {
+        val room = roomService.createRoom(hostId, "TestHost", Platform.YOUTUBE, mockSession())
+        roomService.updateState(hostId, VideoState.PLAYING, 30.0)
+
+        val result = roomService.changePlatform(
+            userId = hostId,
+            platform = Platform.NETFLIX,
+            url = "https://www.youtube.com/watch?v=abc",
+            currentTime = 12.0
+        )
+
+        assertEquals(ChangePlatformResult.InvalidUrl(Platform.NETFLIX), result)
+        assertEquals(Platform.YOUTUBE, room.platform)
+        assertEquals(VideoState.PLAYING, room.currentState)
+        assertEquals(30.0, room.currentTime)
+    }
+
+    @Test
+    fun `changePlatform returns NotInRoom for user not in a room`() {
+        assertEquals(
+            ChangePlatformResult.NotInRoom,
+            roomService.changePlatform(anotherId, Platform.NETFLIX, "https://www.netflix.com/watch/1")
+        )
+    }
+
+    @Test
+    fun `changePlatform increments stateVersion and updates timestamp`() {
+        var now = 5_000L
+        val timedService = RoomService(clock = { now })
+        val room = timedService.createRoom(hostId, "Host", Platform.YOUTUBE, mockSession())
+        assertEquals(0L, room.stateVersion)
+
+        now = 9_000L
+        timedService.changePlatform(hostId, Platform.PRIMEVIDEO, "https://www.primevideo.com/detail/1", 25.0)
+
+        assertEquals(1L, room.stateVersion)
+        assertEquals(9_000L, room.updatedAt)
+        assertEquals(Platform.PRIMEVIDEO, room.platform)
+        assertEquals(25.0, room.liveTime(12_000L), 0.001)
+    }
 }

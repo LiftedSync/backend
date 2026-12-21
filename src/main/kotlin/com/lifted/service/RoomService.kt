@@ -97,6 +97,26 @@ class RoomService(
         return NavigateResult.Success(room)
     }
 
+    /** Changes the user's room to [platform] and [url], pausing everyone at [currentTime]. */
+    fun changePlatform(
+        userId: String,
+        platform: Platform,
+        url: String,
+        currentTime: Double = 0.0
+    ): ChangePlatformResult {
+        val room = getRoomForUser(userId) ?: return ChangePlatformResult.NotInRoom
+        if (!platform.matchesUrl(url)) return ChangePlatformResult.InvalidUrl(platform)
+
+        synchronized(room) {
+            room.platform = platform
+            room.currentState = VideoState.PAUSED
+            room.currentTime = currentTime.coerceAtLeast(0.0)
+            room.updatedAt = clock()
+            room.stateVersion++
+        }
+        return ChangePlatformResult.Success(room)
+    }
+
     fun getAllRooms(): List<Room> = rooms.values.toList()
 
     fun getRoomCount(): Int = rooms.size

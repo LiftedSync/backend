@@ -1,6 +1,7 @@
 package com.lifted.endpoint
 
 import com.lifted.data.model.Room
+import com.lifted.data.websocket.ChangePlatformMessage
 import com.lifted.data.websocket.CreateRoomMessage
 import com.lifted.data.websocket.ErrorMessage
 import com.lifted.data.websocket.HeartbeatMessage
@@ -9,6 +10,7 @@ import com.lifted.data.websocket.LeaveRoomMessage
 import com.lifted.data.websocket.MessageParser
 import com.lifted.data.websocket.NavigateMessage
 import com.lifted.data.websocket.NavigateUpdateMessage
+import com.lifted.data.websocket.PlatformChangedMessage
 import com.lifted.data.websocket.RoomCreatedMessage
 import com.lifted.data.websocket.RoomJoinedMessage
 import com.lifted.data.websocket.SyncUpdateMessage
@@ -17,6 +19,7 @@ import com.lifted.data.websocket.UserLeftMessage
 import com.lifted.data.websocket.VideoUpdateMessage
 import com.lifted.data.model.toDto
 import com.lifted.plugin.wsJson
+import com.lifted.service.ChangePlatformResult
 import com.lifted.service.NavigateResult
 import com.lifted.service.RoomService
 import io.ktor.server.routing.*
@@ -56,6 +59,7 @@ fun Route.roomRoutes() {
                         is JoinRoomMessage -> handleJoinRoom(roomService, userId, message, this)
                         is VideoUpdateMessage -> handleVideoUpdate(roomService, userId, message)
                         is NavigateMessage -> handleNavigate(roomService, userId, message, this)
+                        is ChangePlatformMessage -> handleChangePlatform(roomService, userId, message, this)
                         is LeaveRoomMessage -> handleLeaveRoom(roomService, userId)
                         is HeartbeatMessage -> { /* Keep-alive, no action needed */ }
                     }
@@ -180,6 +184,48 @@ private suspend fun handleNavigate(
                 )
             }
             broadcastToRoom(room, wsJson.encodeToString(syncReset))
+        }
+    }
+}
+
+private suspend fun handleChangePlatform(
+    roomService: RoomService,
+    userId: String,
+    message: ChangePlatformMessage,
+    session: WebSocketSession
+) {
+    logger.info(
+        "Change platform request: userId=$userId, platform=${message.platform}, url=${message.url}, currentTime=${message.currentTime}"
+    )
+
+    when (val result = roomService.changePlatform(userId, message.platform, message.url, message.currentTime)) {
+        is ChangePlatformResult.NotInRoom -> return
+        is ChangePlatformResult.InvalidUrl -> {
+            logger.warn("Invalid URL for target platform: platform=${result.platform}, url=${message.url}")
+            sendError(session, "INVALID_URL", "URL does not match target platform (${result.platform})")
+        }
+        is ChangePlatformResult.Success -> {
+            val room = result.room
+            val platformChanged = synchronized(room) {
+                val now = roomService.now()
+                PlatformChangedMessage(
+                    platform = room.platform,
+                    state = room.currentState,
+                    currentTime = room.currentTime,
+                    fromUserId = userId,
+                    updatedAt = room.updatedAt,
+                    serverTime = now,
+                    version = room.stateVersion
+                )
+            }
+            broadcastToRoom(room, wsJson.encodeToString(platformChanged))
+
+            // Only navigate other users; the initiator is already on the target URL
+            val navigateMessage = NavigateUpdateMessage(
+                url = message.url,
+                fromUserId = userId
+            )
+            broadcastToRoom(room, wsJson.encodeToString(navigateMessage), excludeUserId = userId)
         }
     }
 }

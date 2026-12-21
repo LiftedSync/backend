@@ -192,6 +192,7 @@ ktor:
 | `heartbeat`    | (none)                 | Keep connection alive        |
 | `leave_room`   | (none)                 | Leave the current room       |
 | `navigate`     | `url`                  | Navigate the room to a new video (URL must match room platform) |
+| `change_platform` | `platform`, `url`, `currentTime` (optional) | Change the room's platform, pause everyone at `currentTime`, and navigate other users to `url` |
 
 ### Server -> Client Messages
 
@@ -203,6 +204,7 @@ ktor:
 | `user_joined`  | `userName`, `userCount`, `users`                      | User joined the room                 |
 | `user_left`    | `userName`, `userCount`, `users`                      | User left the room                   |
 | `navigate_update` | `url`, `fromUserId`                                | Room navigated to a new video        |
+| `platform_changed` | `platform`, `state`, `currentTime`, `fromUserId`, `updatedAt`, `serverTime`, `version` | Room switched to a new platform |
 | `error`        | `code`, `message`                                     | Error occurred                       |
 
 ### Example Messages

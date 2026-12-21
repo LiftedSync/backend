@@ -49,6 +49,14 @@ data class NavigateMessage(
     val url: String
 )
 
+@Serializable
+data class ChangePlatformMessage(
+    val type: String = "change_platform",
+    val platform: Platform,
+    val url: String,
+    val currentTime: Double = 0.0
+)
+
 // ============== Server -> Client Messages ==============
 
 @Serializable
@@ -111,6 +119,18 @@ data class NavigateUpdateMessage(
     val fromUserId: String
 )
 
+@Serializable
+data class PlatformChangedMessage(
+    val type: String = "platform_changed",
+    val platform: Platform,
+    val state: VideoState,
+    val currentTime: Double,
+    val fromUserId: String,
+    val updatedAt: Long = 0L,
+    val serverTime: Long = 0L,
+    val version: Long = 0L
+)
+
 // Helper object for parsing incoming messages
 object MessageParser {
     private val logger = LoggerFactory.getLogger(MessageParser::class.java)
@@ -127,6 +147,7 @@ object MessageParser {
                 "heartbeat" -> wsJson.decodeFromString<HeartbeatMessage>(json)
                 "leave_room" -> wsJson.decodeFromString<LeaveRoomMessage>(json)
                 "navigate" -> wsJson.decodeFromString<NavigateMessage>(json)
+                "change_platform" -> wsJson.decodeFromString<ChangePlatformMessage>(json)
                 else -> null
             }
         } catch (e: Exception) {

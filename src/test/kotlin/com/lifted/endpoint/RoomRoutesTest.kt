@@ -3,6 +3,8 @@ package com.lifted.endpoint
 import com.lifted.data.model.Platform
 import com.lifted.data.model.VideoState
 import com.lifted.data.websocket.ErrorMessage
+import com.lifted.data.websocket.NavigateUpdateMessage
+import com.lifted.data.websocket.PlatformChangedMessage
 import com.lifted.data.websocket.RoomCreatedMessage
 import com.lifted.data.websocket.RoomJoinedMessage
 import com.lifted.data.websocket.SyncUpdateMessage
@@ -439,6 +441,147 @@ class RoomRoutesTest {
 
             hostJob.join()
             guestJob.join()
+        }
+    }
+
+    @Test
+    fun `change_platform broadcasts platform_changed to all and navigate_update only to others`() = websocketTest { client ->
+        val roomIdDeferred = CompletableDeferred<String>()
+        val guestJoined = CompletableDeferred<Unit>()
+        val guestChecked = CompletableDeferred<Unit>()
+
+        coroutineScope {
+            val hostJob = launch {
+                client.webSocket("/ws") {
+                    send(Frame.Text("""{"type":"create_room","userName":"Host","platform":"youtube","currentTime":90.0}"""))
+                    val created = wsJson.decodeFromString<RoomCreatedMessage>((incoming.receive() as Frame.Text).readText())
+                    roomIdDeferred.complete(created.roomId)
+                    incoming.receive() // room_joined
+                    incoming.receive() // user_joined
+                    guestJoined.complete(Unit)
+
+                    send(Frame.Text("""{"type":"change_platform","platform":"netflix","url":"https://www.netflix.com/watch/123","currentTime":42.5}"""))
+
+                    val changed = wsJson.decodeFromString<PlatformChangedMessage>((incoming.receive() as Frame.Text).readText())
+                    assertEquals("platform_changed", changed.type)
+                    assertEquals(Platform.NETFLIX, changed.platform)
+                    assertEquals(VideoState.PAUSED, changed.state)
+                    assertEquals(42.5, changed.currentTime)
+                    assertEquals(1L, changed.version)
+                    assertTrue(changed.updatedAt > 0L)
+                    assertTrue(changed.serverTime >= changed.updatedAt)
+
+                    // Initiator must NOT receive navigate_update; verify by waiting for guest to finish and disconnect
+                    guestChecked.await()
+                    val nextText = (incoming.receive() as Frame.Text).readText()
+                    assertTrue(nextText.contains(""""type":"user_left""""), "Expected user_left, got: $nextText")
+                }
+            }
+
+            val guestJob = launch {
+                val roomId = roomIdDeferred.await()
+                client.webSocket("/ws") {
+                    send(Frame.Text("""{"type":"join_room","roomId":"$roomId","userName":"Guest"}"""))
+                    incoming.receive() // room_joined
+                    guestJoined.await()
+
+                    val changed = withTimeout(2000.milliseconds) {
+                        wsJson.decodeFromString<PlatformChangedMessage>((incoming.receive() as Frame.Text).readText())
+                    }
+                    assertEquals(Platform.NETFLIX, changed.platform)
+                    assertEquals(VideoState.PAUSED, changed.state)
+                    assertEquals(42.5, changed.currentTime)
+
+                    val nav = withTimeout(2000.milliseconds) {
+                        wsJson.decodeFromString<NavigateUpdateMessage>((incoming.receive() as Frame.Text).readText())
+                    }
+                    assertEquals("https://www.netflix.com/watch/123", nav.url)
+                    guestChecked.complete(Unit)
+                }
+            }
+
+            hostJob.join()
+            guestJob.join()
+        }
+    }
+
+    @Test
+    fun `non-host can change platform and late joiner sees updated platform and time`() = websocketTest { client ->
+        val roomIdDeferred = CompletableDeferred<String>()
+        val platformChanged = CompletableDeferred<Unit>()
+        val lateJoinerChecked = CompletableDeferred<Unit>()
+
+        coroutineScope {
+            val hostJob = launch {
+                client.webSocket("/ws") {
+                    send(Frame.Text("""{"type":"create_room","userName":"Host","platform":"youtube"}"""))
+                    val created = wsJson.decodeFromString<RoomCreatedMessage>((incoming.receive() as Frame.Text).readText())
+                    roomIdDeferred.complete(created.roomId)
+                    incoming.receive() // room_joined
+                    incoming.receive() // user_joined (Guest)
+
+                    val changed = withTimeout(2000.milliseconds) {
+                        wsJson.decodeFromString<PlatformChangedMessage>((incoming.receive() as Frame.Text).readText())
+                    }
+                    assertEquals(Platform.CRUNCHYROLL, changed.platform)
+                    assertEquals(18.0, changed.currentTime)
+
+                    val nav = withTimeout(2000.milliseconds) {
+                        wsJson.decodeFromString<NavigateUpdateMessage>((incoming.receive() as Frame.Text).readText())
+                    }
+                    assertEquals("https://www.crunchyroll.com/watch/G123", nav.url)
+
+                    lateJoinerChecked.await()
+                }
+            }
+
+            val guestJob = launch {
+                val roomId = roomIdDeferred.await()
+                client.webSocket("/ws") {
+                    send(Frame.Text("""{"type":"join_room","roomId":"$roomId","userName":"Guest"}"""))
+                    incoming.receive() // room_joined
+
+                    send(Frame.Text("""{"type":"change_platform","platform":"crunchyroll","url":"https://www.crunchyroll.com/watch/G123","currentTime":18.0}"""))
+                    incoming.receive() // platform_changed
+                    platformChanged.complete(Unit)
+
+                    lateJoinerChecked.await()
+                }
+            }
+
+            val lateJoinerJob = launch {
+                val roomId = roomIdDeferred.await()
+                platformChanged.await()
+                client.webSocket("/ws") {
+                    send(Frame.Text("""{"type":"join_room","roomId":"$roomId","userName":"LateGuest"}"""))
+                    val joined = wsJson.decodeFromString<RoomJoinedMessage>((incoming.receive() as Frame.Text).readText())
+
+                    assertEquals(Platform.CRUNCHYROLL, joined.platform)
+                    assertEquals(VideoState.PAUSED, joined.state)
+                    assertEquals(18.0, joined.currentTime)
+                    assertEquals(1L, joined.version)
+                    lateJoinerChecked.complete(Unit)
+                }
+            }
+
+            hostJob.join()
+            guestJob.join()
+            lateJoinerJob.join()
+        }
+    }
+
+    @Test
+    fun `change_platform with mismatched URL returns INVALID_URL error`() = websocketTest { client ->
+        client.webSocket("/ws") {
+            send(Frame.Text("""{"type":"create_room","userName":"Host","platform":"youtube"}"""))
+            incoming.receive() // room_created
+            incoming.receive() // room_joined
+
+            send(Frame.Text("""{"type":"change_platform","platform":"netflix","url":"https://www.youtube.com/watch?v=wrong"}"""))
+            val error = wsJson.decodeFromString<ErrorMessage>((incoming.receive() as Frame.Text).readText())
+
+            assertEquals("error", error.type)
+            assertEquals("INVALID_URL", error.code)
         }
     }
 }

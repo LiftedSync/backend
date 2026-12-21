@@ -50,6 +50,30 @@ class MessageParserTest {
     }
 
     @Test
+    fun `parse ChangePlatformMessage with currentTime`() {
+        val json = """{"type":"change_platform","platform":"netflix","url":"https://www.netflix.com/watch/123","currentTime":64.5}"""
+
+        val result = MessageParser.parseClientMessage(json)
+
+        assertIs<ChangePlatformMessage>(result)
+        assertEquals(Platform.NETFLIX, result.platform)
+        assertEquals("https://www.netflix.com/watch/123", result.url)
+        assertEquals(64.5, result.currentTime)
+    }
+
+    @Test
+    fun `parse ChangePlatformMessage without currentTime defaults to zero`() {
+        val json = """{"type":"change_platform","platform":"primevideo","url":"https://www.primevideo.com/detail/1"}"""
+
+        val result = MessageParser.parseClientMessage(json)
+
+        assertIs<ChangePlatformMessage>(result)
+        assertEquals(Platform.PRIMEVIDEO, result.platform)
+        assertEquals("https://www.primevideo.com/detail/1", result.url)
+        assertEquals(0.0, result.currentTime)
+    }
+
+    @Test
     fun `parse HeartbeatMessage`() {
         val json = """{"type":"heartbeat"}"""
 
