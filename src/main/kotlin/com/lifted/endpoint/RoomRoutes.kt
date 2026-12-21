@@ -45,15 +45,16 @@ fun Route.roomRoutes() {
             for (frame in incoming) {
                 if (frame is Frame.Text) {
                     val text = frame.readText()
-                    logger.debug("Received message from $userId: $text")
-
                     val message = MessageParser.parseClientMessage(text)
+
                     if (message == null) {
-                        logger.warn("Failed to parse message from $userId: $text")
+                        logger.warn("Failed to parse message from {}: {}", userId, text)
                         sendError(this, "INVALID_MESSAGE", "Could not parse message")
                         continue
                     }
+                    if (message is HeartbeatMessage) continue
 
+                    logger.debug("Received message from {}: {}", userId, text)
                     when (message) {
                         is CreateRoomMessage -> handleCreateRoom(roomService, userId, message, this)
                         is JoinRoomMessage -> handleJoinRoom(roomService, userId, message, this)
@@ -61,7 +62,6 @@ fun Route.roomRoutes() {
                         is NavigateMessage -> handleNavigate(roomService, userId, message, this)
                         is ChangePlatformMessage -> handleChangePlatform(roomService, userId, message, this)
                         is LeaveRoomMessage -> handleLeaveRoom(roomService, userId)
-                        is HeartbeatMessage -> { /* Keep-alive, no action needed */ }
                     }
                 }
             }
@@ -236,7 +236,7 @@ private suspend fun handleLeaveRoom(roomService: RoomService, userId: String) {
 }
 
 private suspend fun handleDisconnect(roomService: RoomService, userId: String) {
-    val (room, user) = roomService.leaveRoom(userId) ?: return
+    val [room, user] = roomService.leaveRoom(userId) ?: return
 
     logger.info("User disconnected from room: roomId=${room.id}, userName=${user.name}, remainingUsers=${room.users.size}")
     val leftMessage = UserLeftMessage(

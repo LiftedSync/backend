@@ -45,8 +45,9 @@ src/main/kotlin/com/lifted/
 │   └── websocket/
 │       └── Messages.kt     # WebSocket messages and MessageParser
 └── service/
-    ├── NavigateResult.kt   # Result of RoomService.navigate()
-    └── RoomService.kt      # In-memory rooms + rules: create, join, leave, update, navigate
+    ├── ChangePlatformResult.kt # Result of RoomService.changePlatform()
+    ├── NavigateResult.kt       # Result of RoomService.navigate()
+    └── RoomService.kt          # In-memory rooms + rules: create, join, leave, update, navigate, changePlatform
 
 src/test/kotlin/com/lifted/  # Mirrors src/main
 ├── di/
