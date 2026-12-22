@@ -18,6 +18,7 @@ import com.lifted.data.websocket.UserJoinedMessage
 import com.lifted.data.websocket.UserLeftMessage
 import com.lifted.data.websocket.VideoUpdateMessage
 import com.lifted.data.model.toDto
+import com.lifted.data.model.toJoinedMessage
 import com.lifted.plugin.wsJson
 import com.lifted.service.ChangePlatformResult
 import com.lifted.service.NavigateResult
@@ -246,19 +247,6 @@ private suspend fun handleDisconnect(roomService: RoomService, userId: String) {
         users = room.users.values.map { it.toDto() }
     )
     broadcastToRoom(room, wsJson.encodeToString(leftMessage))
-}
-
-private fun Room.toJoinedMessage(now: Long): RoomJoinedMessage = synchronized(this) {
-    RoomJoinedMessage(
-        roomId = id,
-        platform = platform,
-        state = currentState,
-        currentTime = liveTime(now),
-        users = users.values.map { it.toDto() },
-        updatedAt = now,
-        serverTime = now,
-        version = stateVersion
-    )
 }
 
 private suspend fun broadcastToRoom(

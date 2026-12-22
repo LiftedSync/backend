@@ -12,8 +12,9 @@ When implementing new features that need tests or modifying existing code:
 
 Package layout under `com.lifted` (see README "Project Structure"):
 
-- `endpoint` - Ktor routes; transport only (parse, build messages, send/broadcast, map to DTOs)
-- `service` - Business rules and in-memory state (e.g. `RoomService` holds the rooms); works with models
+- `endpoint` - Ktor routes; transport only (parse, build messages, send/broadcast, map to DTOs); talks only to services
+- `service` - Business rules (e.g. `RoomService`: code generation, sanitization, URL validation, state changes); works with models
+- `data/repository` - Storage only, no business rules (e.g. `RoomRepository` holds the rooms and the user → room index in memory)
 - `plugin` - Ktor plugin configuration
 - `di` - Koin setup (`appModule`); inject in routes via `val x by inject<X>()`
 - `data/model` - Domain models
@@ -24,15 +25,16 @@ Conventions:
 
 - One class per file.
 - The test tree mirrors the main tree.
-- Call direction is `endpoint → service`. No repository layer: the project is small and state lives in memory, so services own their storage. Introduce `data/repository` only if storage becomes external (e.g. Redis, a database).
+- Call direction is `endpoint → service → repository`. Endpoints never use repositories directly; repositories never call services.
 - Service operations that can fail in more than one way return a sealed result (e.g. `NavigateResult`) instead of throwing; WebSocket handlers map it to an `ErrorMessage`.
-- `RoomService` changes a room's users inside `rooms.computeIfPresent(...)` so join and delete-if-empty cannot interleave.
+- `RoomRepository` changes a room's users inside `rooms.computeIfPresent(...)` so join and delete-if-empty cannot interleave.
+- Keep `CHANGELOG.md` up to date for user-visible and architectural changes.
 
 ## Dependency Injection (Koin)
 
-- Register new services as `single { ... }` in `appModule` (`di/Koin.kt`); constructor dependencies via `get()`.
-- Services are classes, not `object`s, so every test can create a fresh instance.
-- Unit tests instantiate classes directly (e.g. `RoomService()`); no Koin needed.
+- Register new services and repositories as `single { ... }` in `appModule` (`di/Koin.kt`); constructor dependencies via `get()` (e.g. `single { RoomService(get()) }`).
+- Services and repositories are classes, not `object`s, so every test can create a fresh instance.
+- Unit tests instantiate classes directly (e.g. `RoomService(RoomRepository())`, or with a MockK repository); no Koin needed.
 - Integration tests that need to seed state take the instance from Koin and start the app before the first request:
   ```kotlin
   lateinit var roomService: RoomService
@@ -43,6 +45,7 @@ Conventions:
 ## Test Structure
 
 - `service` - Unit tests for services
+- `data/repository` - Unit tests for repositories
 - `data/model` - Unit tests for model logic (e.g. `Platform.matchesUrl`)
 - `data/websocket` - Unit tests for WebSocket message parsing
 - `endpoint` - Integration tests for endpoints

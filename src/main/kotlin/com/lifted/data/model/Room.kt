@@ -1,6 +1,7 @@
 package com.lifted.data.model
 
 import com.lifted.data.dto.RoomDto
+import com.lifted.data.websocket.RoomJoinedMessage
 import java.util.concurrent.ConcurrentHashMap
 
 data class Room(
@@ -29,3 +30,16 @@ fun Room.toDto() = RoomDto(
     currentTime = currentTime,
     users = users.values.map { it.toDto() }
 )
+
+fun Room.toJoinedMessage(now: Long): RoomJoinedMessage = synchronized(this) {
+    RoomJoinedMessage(
+        roomId = id,
+        platform = platform,
+        state = currentState,
+        currentTime = liveTime(now),
+        users = users.values.map { it.toDto() },
+        updatedAt = now,
+        serverTime = now,
+        version = stateVersion
+    )
+}

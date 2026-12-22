@@ -2,14 +2,18 @@ package com.lifted.service
 
 import com.lifted.data.model.Platform
 import com.lifted.data.model.VideoState
+import com.lifted.data.repository.RoomRepository
 import io.ktor.websocket.*
+import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlin.test.*
 
 class RoomServiceTest {
 
     private fun mockSession(): WebSocketSession = mockk(relaxed = true)
 
+    private lateinit var roomRepository: RoomRepository
     private lateinit var roomService: RoomService
     private lateinit var hostId: String
     private lateinit var joinerId: String
@@ -17,7 +21,8 @@ class RoomServiceTest {
 
     @BeforeTest
     fun setUp() {
-        roomService = RoomService()
+        roomRepository = RoomRepository()
+        roomService = RoomService(roomRepository)
         val timestamp = System.nanoTime()
         hostId = "host-$timestamp"
         joinerId = "joiner-$timestamp"
@@ -50,6 +55,34 @@ class RoomServiceTest {
         assertEquals(1, room.users.size)
         assertTrue(room.users.containsKey(hostId))
         assertEquals("TestHost", room.users[hostId]?.name)
+    }
+
+    @Test
+    fun `createRoom stores the room and host in the repository`() {
+        val room = roomService.createRoom(hostId, "TestHost", Platform.YOUTUBE, mockSession())
+
+        assertSame(room, roomRepository.findById(room.id))
+        assertSame(room, roomRepository.findByUserId(hostId))
+    }
+
+    @Test
+    fun `createRoom retries with a new code when the generated one is taken`() {
+        val repository = mockk<RoomRepository>()
+        every { repository.insert(any()) } returnsMany listOf(false, true)
+
+        val room = RoomService(repository).createRoom(hostId, "TestHost", Platform.YOUTUBE, mockSession())
+
+        verify(exactly = 2) { repository.insert(any()) }
+        assertEquals(hostId, room.hostId)
+    }
+
+    @Test
+    fun `joinRoom passes the uppercased room ID and sanitized user to the repository`() {
+        val repository = mockk<RoomRepository>(relaxed = true)
+
+        RoomService(repository).joinRoom("abcd", joinerId, "  Joiner  ", mockSession())
+
+        verify { repository.addUser("ABCD", match { it.id == joinerId && it.name == "Joiner" }) }
     }
 
     @Test
@@ -254,7 +287,7 @@ class RoomServiceTest {
     @Test
     fun `liveTime advances while playing and stays fixed while paused`() {
         var now = 10_000L
-        val timedService = RoomService(clock = { now })
+        val timedService = RoomService(RoomRepository(), clock = { now })
         val room = timedService.createRoom(hostId, "Host", Platform.YOUTUBE, mockSession(), currentTime = 10.0)
 
         now = 15_000L
@@ -278,7 +311,7 @@ class RoomServiceTest {
     @Test
     fun `navigate increments stateVersion and updates timestamp`() {
         var now = 5_000L
-        val timedService = RoomService(clock = { now })
+        val timedService = RoomService(RoomRepository(), clock = { now })
         val room = timedService.createRoom(hostId, "Host", Platform.YOUTUBE, mockSession())
         assertEquals(0L, room.stateVersion)
 
@@ -354,7 +387,7 @@ class RoomServiceTest {
     @Test
     fun `changePlatform increments stateVersion and updates timestamp`() {
         var now = 5_000L
-        val timedService = RoomService(clock = { now })
+        val timedService = RoomService(RoomRepository(), clock = { now })
         val room = timedService.createRoom(hostId, "Host", Platform.YOUTUBE, mockSession())
         assertEquals(0L, room.stateVersion)
 

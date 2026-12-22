@@ -34,6 +34,8 @@ src/main/kotlin/com/lifted/
 │   ├── StatusRoutes.kt         # Health and version HTTP endpoints
 │   └── RoomRoutes.kt           # WebSocket endpoint handlers
 ├── data/
+│   ├── repository/
+│   │   └── RoomRepository.kt   # In-memory room storage + user → room index
 │   ├── dto/
 │   │   ├── RoomCountDto.kt     # Room count (admin API)
 │   │   ├── RoomDto.kt          # Serializable room representation (admin API)
@@ -48,12 +50,14 @@ src/main/kotlin/com/lifted/
 └── service/
     ├── ChangePlatformResult.kt # Result of RoomService.changePlatform()
     ├── NavigateResult.kt       # Result of RoomService.navigate()
-    └── RoomService.kt          # In-memory rooms + rules: create, join, leave, update, navigate, changePlatform
+    └── RoomService.kt          # Room rules: create, join, leave, update, navigate, changePlatform
 
 src/test/kotlin/com/lifted/      # Mirrors src/main
 ├── di/
 │   └── KoinTest.kt             # Verifies the Koin module
 ├── data/
+│   ├── repository/
+│   │   └── RoomRepositoryTest.kt # Unit tests for room storage & membership index
 │   ├── model/
 │   │   └── PlatformTest.kt     # Unit tests for platform URL host validation
 │   └── websocket/
@@ -69,11 +73,12 @@ src/test/kotlin/com/lifted/      # Mirrors src/main
 ### Layers
 
 ```
-endpoint  →  service
+endpoint  →  service  →  repository
 ```
 
-- **Endpoint** — Transport only: parses WebSocket messages, builds and sends/broadcasts responses, maps models to DTOs.
-- **Service** (`RoomService`) — Business rules and in-memory state: 4-letter room code generation, case-insensitive joining, empty-room cleanup, hostname-based URL validation, input sanitization (usernames, URL length, finite timestamps), live playback time projection, monotonic `stateVersion` increments, navigation resets, and cross-platform switching. Operations on a room are synchronized and atomic; multi-error operations return sealed results (`NavigateResult`, `ChangePlatformResult`).
+- **Endpoint** — Transport only: parses WebSocket messages, builds and sends/broadcasts responses, maps models to DTOs. Talks only to services.
+- **Service** (`RoomService`) — Business rules: 4-letter room code generation (retried on collision), case-insensitive joining, hostname-based URL validation, input sanitization (usernames, URL length, finite timestamps), live playback time projection, monotonic `stateVersion` increments, navigation resets, and cross-platform switching. State changes on a room are synchronized and atomic; multi-error operations return sealed results (`NavigateResult`, `ChangePlatformResult`).
+- **Repository** (`RoomRepository`) — Storage only, no business rules: holds the rooms and the user → room index in memory, inserts rooms (rejecting taken IDs), adds/removes memberships, and deletes a room once its last user leaves. Membership changes run inside `rooms.computeIfPresent(...)` so a join and the delete-if-empty cannot interleave.
 
 ### Server-Authoritative Room State
 
@@ -92,7 +97,14 @@ Each `Room` tracks `platform`, `currentState`, `currentTime`, `updatedAt`, and a
 
 ### Dependency Injection
 
-[Koin](https://insert-koin.io/) is installed in `Application.module()` via `configureKoin()` (`di/Koin.kt`). Services are defined in `appModule` and injected into routes:
+[Koin](https://insert-koin.io/) is installed in `Application.module()` via `configureKoin()` (`di/Koin.kt`). Repositories and services are defined as singletons in `appModule`; repositories are injected into services via their constructor, services into routes:
+
+```kotlin
+val appModule = module {
+    single { RoomRepository() }
+    single { RoomService(get()) }
+}
+```
 
 ```kotlin
 fun Route.adminRoutes() {
@@ -101,7 +113,11 @@ fun Route.adminRoutes() {
 }
 ```
 
-To add a service, create it as a class in `service/` and register it in `appModule` with `single { ... }`; constructor dependencies are resolved with `get()`.
+To add a service or repository, create it as a class in `service/` or `data/repository/` and register it in `appModule` with `single { ... }`; constructor dependencies are resolved with `get()`.
+
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md).
 
 ## Development
 

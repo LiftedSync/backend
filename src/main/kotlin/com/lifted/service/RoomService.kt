@@ -5,15 +5,13 @@ import com.lifted.data.model.Room
 import com.lifted.data.model.User
 import com.lifted.data.model.VideoState
 import com.lifted.data.model.matchesUrl
+import com.lifted.data.repository.RoomRepository
 import io.ktor.websocket.*
-import java.util.concurrent.ConcurrentHashMap
 
 class RoomService(
+    private val roomRepository: RoomRepository,
     private val clock: () -> Long = System::currentTimeMillis
 ) {
-    private val rooms = ConcurrentHashMap<String, Room>()
-    private val userToRoom = ConcurrentHashMap<String, String>()
-
     fun now(): Long = clock()
 
     private companion object {
@@ -47,40 +45,24 @@ class RoomService(
                 updatedAt = clock()
             )
             room.users[hostId] = User(hostId, cleanName, session)
-            if (rooms.putIfAbsent(room.id, room) == null) {
-                userToRoom[hostId] = room.id
-                return room
-            }
+
+            if (roomRepository.insert(room)) return room
         }
     }
 
     /** Joins the room with [roomId] (case-insensitive). Returns null if the room does not exist. */
     fun joinRoom(roomId: String, userId: String, userName: String, session: WebSocketSession): Room? {
-        val id = roomId.uppercase()
         val cleanName = sanitizeUserName(userName)
-        val room = rooms.computeIfPresent(id) { _, room ->
-            room.users[userId] = User(userId, cleanName, session)
-            room
-        } ?: return null
-        userToRoom[userId] = id
-        return room
+        return roomRepository.addUser(roomId.uppercase(), User(userId, cleanName, session))
     }
 
     /**
      * Removes the user from their room and deletes the room once nobody is left.
      * Returns the room and the user who left, or null if the user was not in a room.
      */
-    fun leaveRoom(userId: String): Pair<Room, User>? {
-        val roomId = userToRoom.remove(userId) ?: return null
-        var result: Pair<Room, User>? = null
-        rooms.computeIfPresent(roomId) { _, room ->
-            room.users.remove(userId)?.let { result = room to it }
-            if (room.users.isEmpty()) null else room
-        }
-        return result
-    }
+    fun leaveRoom(userId: String): Pair<Room, User>? = roomRepository.removeUser(userId)
 
-    fun getRoomForUser(userId: String): Room? = userToRoom[userId]?.let { rooms[it] }
+    fun getRoomForUser(userId: String): Room? = roomRepository.findByUserId(userId)
 
     /** Sets the playback state of the user's room. Returns the room, or null if the user is not in one. */
     fun updateState(userId: String, state: VideoState, currentTime: Double): Room? {
@@ -134,9 +116,9 @@ class RoomService(
         return ChangePlatformResult.Success(room)
     }
 
-    fun getAllRooms(): List<Room> = rooms.values.toList()
+    fun getAllRooms(): List<Room> = roomRepository.findAll()
 
-    fun getRoomCount(): Int = rooms.size
+    fun getRoomCount(): Int = roomRepository.count()
 
     private fun generateRoomCode(): String =
         (1..ROOM_CODE_LENGTH).map { ROOM_CODE_CHARS.random() }.joinToString("")
