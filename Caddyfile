@@ -1,4 +1,4 @@
-liftedgang.de, www.liftedgang.de, liftedgang.com, www.liftedgang.com {
+liftedgang.de, www.liftedgang.de {
     handle_path /api/* {
         reverse_proxy backend:8080
     }
