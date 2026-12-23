@@ -8,6 +8,7 @@ import com.lifted.data.websocket.PlatformChangedMessage
 import com.lifted.data.websocket.RoomCreatedMessage
 import com.lifted.data.websocket.RoomJoinedMessage
 import com.lifted.data.websocket.SyncUpdateMessage
+import com.lifted.data.websocket.UserLeftMessage
 import com.lifted.module
 import com.lifted.plugin.wsJson
 import com.lifted.service.RoomService
@@ -33,6 +34,13 @@ class RoomRoutesTest {
         application { module() }
         val client = createClient { install(WebSockets) }
         block(client)
+    }
+
+    private suspend fun awaitRoomCount(roomService: RoomService, expected: Int) {
+        withTimeout(2000.milliseconds) {
+            while (roomService.getRoomCount() != expected) delay(10.milliseconds)
+        }
+        assertEquals(expected, roomService.getRoomCount())
     }
 
     @Test
@@ -583,5 +591,171 @@ class RoomRoutesTest {
             assertEquals("error", error.type)
             assertEquals("INVALID_URL", error.code)
         }
+    }
+
+    @Test
+    fun `creating a second room notifies old room peers and stops old room updates`() = testApplication {
+        lateinit var roomService: RoomService
+        application {
+            module()
+            roomService = get()
+        }
+        val client = createClient { install(WebSockets) }
+        val room1Deferred = CompletableDeferred<String>()
+        val bobJoined = CompletableDeferred<Unit>()
+        val aliceSwitched = CompletableDeferred<Unit>()
+        val bobSentUpdate = CompletableDeferred<Unit>()
+
+        coroutineScope {
+            val aliceJob = launch {
+                client.webSocket("/ws") {
+                    send(Frame.Text("""{"type":"create_room","userName":"Alice","platform":"youtube"}"""))
+                    val created1 = wsJson.decodeFromString<RoomCreatedMessage>((incoming.receive() as Frame.Text).readText())
+                    room1Deferred.complete(created1.roomId)
+                    incoming.receive() // room_joined
+                    incoming.receive() // user_joined (Bob)
+                    bobJoined.complete(Unit)
+
+                    send(Frame.Text("""{"type":"create_room","userName":"Alice","platform":"netflix"}"""))
+                    val created2 = wsJson.decodeFromString<RoomCreatedMessage>((incoming.receive() as Frame.Text).readText())
+                    assertNotEquals(created1.roomId, created2.roomId)
+                    incoming.receive() // room_joined
+                    aliceSwitched.complete(Unit)
+
+                    // Wait for Bob's update in room 1, then verify Alice only receives her own error (no old-room sync_update)
+                    bobSentUpdate.await()
+                    send(Frame.Text("""{"type":"navigate","url":"https://www.youtube.com/watch?v=wrong"}"""))
+                    val error = wsJson.decodeFromString<ErrorMessage>(
+                        withTimeout(2000.milliseconds) { (incoming.receive() as Frame.Text).readText() }
+                    )
+                    assertEquals("INVALID_URL", error.code)
+                }
+            }
+
+            val bobJob = launch {
+                val room1Id = room1Deferred.await()
+                client.webSocket("/ws") {
+                    send(Frame.Text("""{"type":"join_room","roomId":"$room1Id","userName":"Bob"}"""))
+                    incoming.receive() // room_joined
+                    bobJoined.await()
+
+                    val left = withTimeout(2000.milliseconds) {
+                        wsJson.decodeFromString<UserLeftMessage>((incoming.receive() as Frame.Text).readText())
+                    }
+                    assertEquals("Alice", left.userName)
+                    assertEquals(1, left.userCount)
+
+                    aliceSwitched.await()
+                    send(Frame.Text("""{"type":"video_update","state":"playing","currentTime":42.0}"""))
+                    bobSentUpdate.complete(Unit)
+                    delay(100.milliseconds)
+                }
+            }
+
+            aliceJob.join()
+            bobJob.join()
+        }
+
+        awaitRoomCount(roomService, 0)
+    }
+
+    @Test
+    fun `joining a second room notifies old room peers and leaves no leaked rooms`() = testApplication {
+        lateinit var roomService: RoomService
+        application {
+            module()
+            roomService = get()
+        }
+        val client = createClient { install(WebSockets) }
+        val room1Deferred = CompletableDeferred<String>()
+        val room2Deferred = CompletableDeferred<String>()
+        val aliceLeftRoom1 = CompletableDeferred<Unit>()
+        val done = CompletableDeferred<Unit>()
+
+        coroutineScope {
+            val bobJob = launch {
+                client.webSocket("/ws") {
+                    send(Frame.Text("""{"type":"create_room","userName":"Bob","platform":"youtube"}"""))
+                    val created = wsJson.decodeFromString<RoomCreatedMessage>((incoming.receive() as Frame.Text).readText())
+                    room1Deferred.complete(created.roomId)
+                    incoming.receive() // room_joined
+                    incoming.receive() // user_joined (Alice)
+
+                    val left = withTimeout(2000.milliseconds) {
+                        wsJson.decodeFromString<UserLeftMessage>((incoming.receive() as Frame.Text).readText())
+                    }
+                    assertEquals("Alice", left.userName)
+                    assertEquals(1, left.userCount)
+                    aliceLeftRoom1.complete(Unit)
+                    done.await()
+                }
+            }
+
+            val charlieJob = launch {
+                client.webSocket("/ws") {
+                    send(Frame.Text("""{"type":"create_room","userName":"Charlie","platform":"netflix"}"""))
+                    val created = wsJson.decodeFromString<RoomCreatedMessage>((incoming.receive() as Frame.Text).readText())
+                    room2Deferred.complete(created.roomId)
+                    incoming.receive() // room_joined
+                    incoming.receive() // user_joined (Alice)
+                    done.await()
+                }
+            }
+
+            val aliceJob = launch {
+                val room1Id = room1Deferred.await()
+                val room2Id = room2Deferred.await()
+                client.webSocket("/ws") {
+                    send(Frame.Text("""{"type":"join_room","roomId":"$room1Id","userName":"Alice"}"""))
+                    incoming.receive() // room_joined
+
+                    send(Frame.Text("""{"type":"join_room","roomId":"$room2Id","userName":"Alice"}"""))
+                    val joined2 = wsJson.decodeFromString<RoomJoinedMessage>((incoming.receive() as Frame.Text).readText())
+                    assertEquals(room2Id, joined2.roomId)
+                    assertEquals(2, joined2.users.size)
+
+                    aliceLeftRoom1.await()
+                    done.complete(Unit)
+                }
+            }
+
+            bobJob.join()
+            charlieJob.join()
+            aliceJob.join()
+        }
+
+        awaitRoomCount(roomService, 0)
+    }
+
+    @Test
+    fun `repeated create_room and invalid or same-room join_room do not leak rooms`() = testApplication {
+        lateinit var roomService: RoomService
+        application {
+            module()
+            roomService = get()
+        }
+        val client = createClient { install(WebSockets) }
+
+        client.webSocket("/ws") {
+            lateinit var lastRoomId: String
+            repeat(50) {
+                send(Frame.Text("""{"type":"create_room","userName":"Alice","platform":"youtube"}"""))
+                lastRoomId = wsJson.decodeFromString<RoomCreatedMessage>((incoming.receive() as Frame.Text).readText()).roomId
+                incoming.receive() // room_joined
+            }
+            assertEquals(1, roomService.getRoomCount())
+
+            // Joining a missing room keeps Alice in her current room
+            send(Frame.Text("""{"type":"join_room","roomId":"ZZZZ","userName":"Alice"}"""))
+            assertEquals("ROOM_NOT_FOUND", wsJson.decodeFromString<ErrorMessage>((incoming.receive() as Frame.Text).readText()).code)
+            assertEquals(1, roomService.getRoomCount())
+
+            // Rejoining the same room keeps it alive
+            send(Frame.Text("""{"type":"join_room","roomId":"$lastRoomId","userName":"Alice"}"""))
+            assertEquals(lastRoomId, wsJson.decodeFromString<RoomJoinedMessage>((incoming.receive() as Frame.Text).readText()).roomId)
+            assertEquals(1, roomService.getRoomCount())
+        }
+
+        awaitRoomCount(roomService, 0)
     }
 }

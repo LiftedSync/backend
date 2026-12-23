@@ -1,24 +1,10 @@
 package com.lifted.endpoint
 
 import com.lifted.data.model.Room
-import com.lifted.data.websocket.ChangePlatformMessage
-import com.lifted.data.websocket.CreateRoomMessage
-import com.lifted.data.websocket.ErrorMessage
-import com.lifted.data.websocket.HeartbeatMessage
-import com.lifted.data.websocket.JoinRoomMessage
-import com.lifted.data.websocket.LeaveRoomMessage
-import com.lifted.data.websocket.MessageParser
-import com.lifted.data.websocket.NavigateMessage
-import com.lifted.data.websocket.NavigateUpdateMessage
-import com.lifted.data.websocket.PlatformChangedMessage
-import com.lifted.data.websocket.RoomCreatedMessage
-import com.lifted.data.websocket.RoomJoinedMessage
-import com.lifted.data.websocket.SyncUpdateMessage
-import com.lifted.data.websocket.UserJoinedMessage
-import com.lifted.data.websocket.UserLeftMessage
-import com.lifted.data.websocket.VideoUpdateMessage
+import com.lifted.data.model.User
 import com.lifted.data.model.toDto
 import com.lifted.data.model.toJoinedMessage
+import com.lifted.data.websocket.*
 import com.lifted.plugin.wsJson
 import com.lifted.service.ChangePlatformResult
 import com.lifted.service.NavigateResult
@@ -82,6 +68,7 @@ private suspend fun handleCreateRoom(
     message: CreateRoomMessage,
     session: WebSocketSession
 ) {
+    handleDisconnect(roomService, userId)
     logger.info("Creating room: userId=$userId, userName=${message.userName}, platform=${message.platform}")
     val room = roomService.createRoom(userId, message.userName, message.platform, session, message.currentTime)
     logger.info("Room created: roomId=${room.id}, host=${message.userName}")
@@ -100,12 +87,18 @@ private suspend fun handleJoinRoom(
     session: WebSocketSession
 ) {
     logger.info("Join room request: userId=$userId, userName=${message.userName}, roomId=${message.roomId}")
+    val previousRoom = roomService.getRoomForUser(userId)
+    val previousUser = previousRoom?.users?.get(userId)
     val room = roomService.joinRoom(message.roomId, userId, message.userName, session)
 
     if (room == null) {
         logger.warn("Room not found: roomId=${message.roomId}")
         sendError(session, "ROOM_NOT_FOUND", "Room ${message.roomId} does not exist")
         return
+    }
+
+    if (previousRoom != null && previousUser != null && previousRoom.id != room.id) {
+        broadcastUserLeft(previousRoom, previousUser)
     }
 
     val joinedName = room.users[userId]?.name ?: message.userName
@@ -115,12 +108,14 @@ private suspend fun handleJoinRoom(
     session.send(Frame.Text(wsJson.encodeToString(room.toJoinedMessage(roomService.now()))))
 
     // Notify other users in the room
-    val userJoinedMessage = UserJoinedMessage(
-        userName = joinedName,
-        userCount = room.users.size,
-        users = room.users.values.map { it.toDto() }
-    )
-    broadcastToRoom(room, wsJson.encodeToString(userJoinedMessage), excludeUserId = userId)
+    if (previousRoom?.id != room.id) {
+        val userJoinedMessage = UserJoinedMessage(
+            userName = joinedName,
+            userCount = room.users.size,
+            users = room.users.values.map { it.toDto() }
+        )
+        broadcastToRoom(room, wsJson.encodeToString(userJoinedMessage), excludeUserId = userId)
+    }
 }
 
 private suspend fun handleVideoUpdate(roomService: RoomService, userId: String, message: VideoUpdateMessage) {
@@ -239,8 +234,13 @@ private suspend fun handleLeaveRoom(roomService: RoomService, userId: String) {
 
 private suspend fun handleDisconnect(roomService: RoomService, userId: String) {
     val [room, user] = roomService.leaveRoom(userId) ?: return
+    broadcastUserLeft(room, user)
+}
 
-    logger.info("User disconnected from room: roomId=${room.id}, userName=${user.name}, remainingUsers=${room.users.size}")
+private suspend fun broadcastUserLeft(room: Room, user: User) {
+    logger.info("User left room: roomId=${room.id}, userName=${user.name}, remainingUsers=${room.users.size}")
+    if (room.users.isEmpty()) return
+
     val leftMessage = UserLeftMessage(
         userName = user.name,
         userCount = room.users.size,

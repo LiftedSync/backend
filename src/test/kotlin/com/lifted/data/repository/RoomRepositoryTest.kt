@@ -109,4 +109,54 @@ class RoomRepositoryTest {
         assertEquals(2, repository.count())
         assertEquals(setOf("AAAA", "BBBB"), repository.findAll().map { it.id }.toSet())
     }
+
+    @Test
+    fun `insert removes user from previous room and deletes it when empty`() {
+        repository.insert(roomWithHost("AAAA", "alice"))
+
+        assertTrue(repository.insert(roomWithHost("BBBB", "alice")))
+
+        assertNull(repository.findById("AAAA"))
+        assertEquals("BBBB", repository.findByUserId("alice")?.id)
+        assertEquals(1, repository.count())
+    }
+
+    @Test
+    fun `addUser removes user from previous room and keeps non-empty old room`() {
+        val roomA = roomWithHost("AAAA", "bob")
+        repository.insert(roomA)
+        repository.addUser("AAAA", user("alice", "Alice"))
+        val roomB = roomWithHost("BBBB", "charlie")
+        repository.insert(roomB)
+
+        assertSame(roomB, repository.addUser("BBBB", user("alice", "Alice")))
+
+        assertFalse(roomA.users.containsKey("alice"))
+        assertTrue(roomB.users.containsKey("alice"))
+        assertSame(roomB, repository.findByUserId("alice"))
+    }
+
+    @Test
+    fun `addUser deletes previous room when moving its last user`() {
+        repository.insert(roomWithHost("AAAA", "alice"))
+        repository.insert(roomWithHost("BBBB", "bob"))
+
+        assertNotNull(repository.addUser("BBBB", user("alice", "Alice")))
+
+        assertNull(repository.findById("AAAA"))
+        assertEquals(1, repository.count())
+    }
+
+    @Test
+    fun `addUser for missing or same room leaves current membership intact`() {
+        val roomA = roomWithHost("AAAA", "alice")
+        repository.insert(roomA)
+
+        assertNull(repository.addUser("ZZZZ", user("alice", "Alice")))
+        assertSame(roomA, repository.findByUserId("alice"))
+
+        assertSame(roomA, repository.addUser("AAAA", user("alice", "Alice2")))
+        assertSame(roomA, repository.findById("AAAA"))
+        assertEquals("Alice2", roomA.users["alice"]?.name)
+    }
 }
