@@ -2,7 +2,7 @@
 
 $SERVER = "root@61114-52681.pph-server.de"
 $PORT = "54321"
-$REMOTE_PATH = "/opt/sync-backend"
+$REMOTE_PATH = "/opt/liftedsync-backend/sync-backend"
 $LOCAL_PATH = $PSScriptRoot
 
 Write-Host "Deploying sync-backend to $SERVER" -ForegroundColor Cyan
@@ -20,7 +20,7 @@ ssh -p $PORT $SERVER "cd $REMOTE_PATH && docker compose down || true"
 Write-Host "`n[3/5] Cleaning remote folder..." -ForegroundColor Yellow
 ssh -p $PORT $SERVER "rm -rf $REMOTE_PATH"
 ssh -p $PORT $SERVER "mkdir -p $REMOTE_PATH"
-ssh -p $PORT $SERVER "cp /opt/sync-backend.env $REMOTE_PATH/.env"
+ssh -p $PORT $SERVER "cp /opt/liftedsync-backend/sync-backend.env $REMOTE_PATH/.env"
 
 # Step 4: Upload files
 Write-Host "`n[4/5] Uploading files..." -ForegroundColor Yellow

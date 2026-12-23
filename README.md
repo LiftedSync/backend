@@ -142,12 +142,12 @@ The script does the following:
 ### Server Details
 
 - **Production URL:** `wss://liftedgang.de/api/ws` (`/api` prefix stripped by Caddy reverse proxy)
-- **Server path:** `/opt/sync-backend`
+- **Server path:** `/opt/liftedsync-backend/sync-backend`
 
 ### Docker Commands
 
 ```bash
-cd /opt/sync-backend
+cd /opt/liftedsync-backend/sync-backend
 
 # Start services
 docker compose up -d --build
