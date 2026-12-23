@@ -51,23 +51,6 @@ src/main/kotlin/com/lifted/
     ├── ChangePlatformResult.kt # Result of RoomService.changePlatform()
     ├── NavigateResult.kt       # Result of RoomService.navigate()
     └── RoomService.kt          # Room rules: create, join, leave, update, navigate, changePlatform
-
-src/test/kotlin/com/lifted/      # Mirrors src/main
-├── di/
-│   └── KoinTest.kt             # Verifies the Koin module
-├── data/
-│   ├── repository/
-│   │   └── RoomRepositoryTest.kt # Unit tests for room storage & membership index
-│   ├── model/
-│   │   └── PlatformTest.kt     # Unit tests for platform URL host validation
-│   └── websocket/
-│       └── MessageParserTest.kt # Unit tests for message parsing
-├── endpoint/
-│   ├── AdminRoutesTest.kt      # Integration tests for admin endpoints
-│   ├── StatusRoutesTest.kt     # Integration tests for HTTP endpoints
-│   └── RoomRoutesTest.kt       # Integration tests for WebSocket
-└── service/
-    └── RoomServiceTest.kt      # Unit tests for room rules & input sanitization
 ```
 
 ### Layers
@@ -127,6 +110,8 @@ See [CHANGELOG.md](CHANGELOG.md).
 
 # The server starts at ws://localhost:8080/ws
 ```
+
+In IntelliJ, use the shared run configuration **startServer**. If you create your own, set **Program arguments** to `-config=configuration/application.yaml`; without it, the server uses the production configuration.
 
 ## Production Build
 
@@ -190,23 +175,16 @@ docker compose logs -f caddy     # Caddy only
 
 ### Configuration
 
-`src/main/resources/application.yaml` defaults to `development: true` for local runs; `Dockerfile` overrides `-Dktor.development=false` in production (where admin credentials come from `ADMIN_USERNAME` and `ADMIN_PASSWORD` environment variables):
+Each environment has its own file:
 
-```yaml
-ktor:
-    application:
-        modules:
-            - com.lifted.ApplicationKt.module
-    deployment:
-        port: 8080
-    development: true
-    admin:
-        username: "admin" # only used when development: true
-        password: "admin"
+| File | Used by | Admin login | CORS |
+|------|---------|-------------|------|
+| `src/main/resources/application.yaml` | Production (packaged in the JAR) | `ADMIN_USERNAME` / `ADMIN_PASSWORD` environment variables | Browser extensions only |
+| `configuration/application.yaml` | Local development (not packaged) | `admin` / `admin` | Any origin |
 
-app:
-    version: ${appVersion}
-```
+The admin endpoints are disabled if the username or password is missing or blank.
+
+All settings are read in `Application.module()` and passed to the plugins and routes as parameters.
 
 ## HTTP Endpoints
 

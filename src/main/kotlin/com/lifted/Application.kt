@@ -16,14 +16,16 @@ fun main(args: Array<String>) {
 }
 
 fun Application.module() {
+    fun setting(key: String): String? = environment.config.propertyOrNull(key)?.getString()
+
     configureKoin()
     configureSockets()
-    configureHTTP()
+    configureHTTP(allowAnyHost = setting("cors.allowAnyHost").toBoolean())
     configureSerialization()
-    val adminEnabled = configureAuth()
+    val adminEnabled = configureAuth(setting("adminAuth.username"), setting("adminAuth.password"))
 
     routing {
-        statusRoutes()
+        statusRoutes(version = setting("app.version") ?: "unknown")
         roomRoutes()
         if (adminEnabled) {
             adminRoutes()

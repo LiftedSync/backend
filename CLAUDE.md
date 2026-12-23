@@ -28,6 +28,7 @@ Conventions:
 - Call direction is `endpoint → service → repository`. Endpoints never use repositories directly; repositories never call services.
 - Service operations that can fail in more than one way return a sealed result (e.g. `NavigateResult`) instead of throwing; WebSocket handlers map it to an `ErrorMessage`.
 - `RoomRepository` changes a room's users inside `rooms.computeIfPresent(...)` so join and delete-if-empty cannot interleave.
+- Settings are read only in `Application.module()` and passed on as parameters; no config access or `System.getenv` elsewhere. Environments differ by config file, not by checking `ktor.development`.
 - Keep `CHANGELOG.md` up to date for user-visible and architectural changes.
 
 ## Dependency Injection (Koin)

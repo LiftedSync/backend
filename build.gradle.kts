@@ -19,11 +19,16 @@ kotlin {
     jvmToolchain(25)
 }
 
+tasks.named<JavaExec>("run") {
+    args("-config=configuration/application.yaml")
+}
+
 tasks.test {
     jvmArgs("-XX:+EnableDynamicAgentLoading")
 }
 
-tasks.named<ProcessResources>("processResources") {
+tasks.processResources {
+    inputs.property("appVersion", project.version)
     filesMatching("application.yaml") {
         expand("appVersion" to project.version)
     }

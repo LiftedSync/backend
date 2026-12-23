@@ -1,0 +1,18 @@
+# Local development
+ktor:
+    application:
+        modules:
+            - com.lifted.ApplicationKt.module
+    deployment:
+        port: 8080
+    development: true
+
+cors:
+    allowAnyHost: true
+
+adminAuth:
+    username: "admin"
+    password: "admin"
+
+app:
+    version: "local"

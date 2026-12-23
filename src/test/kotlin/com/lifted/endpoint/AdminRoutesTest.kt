@@ -10,10 +10,15 @@ import io.ktor.client.request.*
 import io.ktor.client.statement.*
 import io.ktor.http.*
 import io.ktor.server.config.*
+import io.ktor.server.config.yaml.*
 import io.ktor.server.testing.*
 import io.mockk.mockk
 import kotlinx.serialization.json.Json
 import org.koin.ktor.ext.get
+import kotlin.io.path.createTempFile
+import kotlin.io.path.deleteIfExists
+import kotlin.io.path.pathString
+import kotlin.io.path.writeText
 import kotlin.test.*
 
 class AdminRoutesTest {
@@ -21,9 +26,8 @@ class AdminRoutesTest {
     private val json = Json { ignoreUnknownKeys = true }
 
     private val adminConfig = MapApplicationConfig(
-        "ktor.admin.username" to "admin",
-        "ktor.admin.password" to "admin",
-        "ktor.development" to "true"
+        "adminAuth.username" to "admin",
+        "adminAuth.password" to "admin"
     )
 
     /** Starts the app and returns the [RoomService] instance it got from Koin, so tests can seed rooms. */
@@ -148,12 +152,50 @@ class AdminRoutesTest {
     }
 
     @Test
-    fun `admin endpoints disabled when credentials not configured in production`() = testApplication {
-        environment { config = MapApplicationConfig("ktor.development" to "false") }
+    fun `admin endpoints disabled when credentials not configured`() = testApplication {
+        environment { config = MapApplicationConfig() }
         application { module() }
 
         val response = client.get("/admin/rooms/count") {
             basicAuth("admin", "admin")
+        }
+
+        assertEquals(HttpStatusCode.NotFound, response.status)
+    }
+
+    @Test
+    fun `admin endpoints disabled when the environment variables are not set`() {
+        val file = createTempFile(suffix = ".yaml")
+        try {
+            file.writeText(
+                """
+                adminAuth:
+                    username: "${'$'}?LIFTED_TEST_UNSET_VARIABLE"
+                    password: "${'$'}?LIFTED_TEST_UNSET_VARIABLE"
+                """.trimIndent()
+            )
+            testApplication {
+                environment { config = assertNotNull(YamlConfig(file.pathString)) }
+                application { module() }
+
+                val response = client.get("/admin/rooms/count") {
+                    basicAuth("admin", "admin")
+                }
+
+                assertEquals(HttpStatusCode.NotFound, response.status)
+            }
+        } finally {
+            file.deleteIfExists()
+        }
+    }
+
+    @Test
+    fun `admin endpoints disabled when credentials are blank`() = testApplication {
+        environment { config = MapApplicationConfig("adminAuth.username" to "", "adminAuth.password" to "") }
+        application { module() }
+
+        val response = client.get("/admin/rooms/count") {
+            basicAuth("", "")
         }
 
         assertEquals(HttpStatusCode.NotFound, response.status)
