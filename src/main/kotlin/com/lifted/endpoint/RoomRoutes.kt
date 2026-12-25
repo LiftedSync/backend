@@ -152,23 +152,21 @@ private suspend fun handleNavigate(
     message: NavigateMessage,
     session: WebSocketSession
 ) {
-    logger.info("Navigate request: userId=$userId, url=${message.url}")
+    logger.info(
+        "Navigate request: userId=$userId, url=${message.url}, currentTime=${message.currentTime}, excludeSelf=${message.excludeSelf}"
+    )
 
-    when (val result = roomService.navigate(userId, message.url)) {
-        is NavigateResult.NotInRoom -> return
+    when (val result = roomService.navigate(userId, message.url, message.currentTime)) {
+        is NavigateResult.NotInRoom -> {
+            sendError(session, "NOT_IN_ROOM", "Not in a room")
+        }
         is NavigateResult.InvalidUrl -> {
             logger.warn("Invalid URL for platform: platform=${result.platform}, url=${message.url}")
             sendError(session, "INVALID_URL", "URL does not match room platform (${result.platform})")
         }
         is NavigateResult.Success -> {
             val room = result.room
-            val navigateMessage = NavigateUpdateMessage(
-                url = message.url,
-                fromUserId = userId
-            )
-            broadcastToRoom(room, wsJson.encodeToString(navigateMessage))
-
-            // Tell everyone the room was reset for the new video
+            val excludeUserId = if (message.excludeSelf) userId else null
             val syncReset = synchronized(room) {
                 val now = roomService.now()
                 SyncUpdateMessage(
@@ -180,7 +178,34 @@ private suspend fun handleNavigate(
                     version = room.stateVersion
                 )
             }
-            broadcastToRoom(room, wsJson.encodeToString(syncReset))
+
+            val navigateMessage = NavigateUpdateMessage(
+                url = message.url,
+                fromUserId = userId
+            )
+            broadcastToRoom(
+                room,
+                wsJson.encodeToString(navigateMessage),
+                excludeUserId = excludeUserId
+            )
+
+            // Tell navigated users the room state for the new video
+            broadcastToRoom(
+                room,
+                wsJson.encodeToString(syncReset),
+                excludeUserId = excludeUserId
+            )
+
+            if (message.excludeSelf) {
+                val ack = NavigateAckMessage(
+                    state = syncReset.state,
+                    currentTime = syncReset.currentTime,
+                    updatedAt = syncReset.updatedAt,
+                    serverTime = syncReset.serverTime,
+                    version = syncReset.version
+                )
+                session.send(Frame.Text(wsJson.encodeToString(ack)))
+            }
         }
     }
 }
@@ -196,7 +221,9 @@ private suspend fun handleChangePlatform(
     )
 
     when (val result = roomService.changePlatform(userId, message.platform, message.url, message.currentTime)) {
-        is ChangePlatformResult.NotInRoom -> return
+        is ChangePlatformResult.NotInRoom -> {
+            sendError(session, "NOT_IN_ROOM", "Not in a room")
+        }
         is ChangePlatformResult.InvalidUrl -> {
             logger.warn("Invalid URL for target platform: platform=${result.platform}, url=${message.url}")
             sendError(session, "INVALID_URL", "URL does not match target platform (${result.platform})")

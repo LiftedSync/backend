@@ -47,6 +47,20 @@ class MessageParserTest {
 
         assertIs<NavigateMessage>(result)
         assertEquals("https://youtube.com/watch?v=abc123", result.url)
+        assertEquals(0.0, result.currentTime)
+        assertFalse(result.excludeSelf)
+    }
+
+    @Test
+    fun `parse NavigateMessage with currentTime and excludeSelf`() {
+        val json = """{"type":"navigate","url":"https://youtube.com/watch?v=abc123","currentTime":48.5,"excludeSelf":true}"""
+
+        val result = MessageParser.parseClientMessage(json)
+
+        assertIs<NavigateMessage>(result)
+        assertEquals("https://youtube.com/watch?v=abc123", result.url)
+        assertEquals(48.5, result.currentTime)
+        assertTrue(result.excludeSelf)
     }
 
     @Test

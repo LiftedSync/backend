@@ -46,7 +46,9 @@ data class LeaveRoomMessage(
 @Serializable
 data class NavigateMessage(
     val type: String = "navigate",
-    val url: String
+    val url: String,
+    val currentTime: Double = 0.0,
+    val excludeSelf: Boolean = false
 )
 
 @Serializable
@@ -117,6 +119,16 @@ data class NavigateUpdateMessage(
     val type: String = "navigate_update",
     val url: String,
     val fromUserId: String
+)
+
+@Serializable
+data class NavigateAckMessage(
+    val type: String = "navigate_ack",
+    val state: VideoState,
+    val currentTime: Double,
+    val updatedAt: Long = 0L,
+    val serverTime: Long = 0L,
+    val version: Long = 0L
 )
 
 @Serializable

@@ -249,6 +249,32 @@ class RoomServiceTest {
     }
 
     @Test
+    fun `navigate with currentTime pauses playback at that time`() {
+        val room = roomService.createRoom(hostId, "TestHost", Platform.YOUTUBE, mockSession(), currentTime = 120.0)
+        roomService.updateState(hostId, VideoState.PLAYING, 130.0)
+
+        val result = roomService.navigate(hostId, "https://youtube.com/watch?v=new", currentTime = 54.25)
+
+        assertIs<NavigateResult.Success>(result)
+        assertEquals(room.id, result.room.id)
+        assertEquals(VideoState.PAUSED, room.currentState)
+        assertEquals(54.25, room.currentTime)
+    }
+
+    @Test
+    fun `navigate clamps negative and non-finite currentTime to zero`() {
+        val room = roomService.createRoom(hostId, "TestHost", Platform.YOUTUBE, mockSession())
+
+        val negativeResult = roomService.navigate(hostId, "https://youtube.com/watch?v=new1", currentTime = -5.0)
+        assertIs<NavigateResult.Success>(negativeResult)
+        assertEquals(0.0, room.currentTime)
+
+        val nanResult = roomService.navigate(hostId, "https://youtube.com/watch?v=new2", currentTime = Double.NaN)
+        assertIs<NavigateResult.Success>(nanResult)
+        assertEquals(0.0, room.currentTime)
+    }
+
+    @Test
     fun `navigate with URL of another platform changes nothing`() {
         val room = roomService.createRoom(hostId, "TestHost", Platform.YOUTUBE, mockSession())
         roomService.updateState(hostId, VideoState.PLAYING, 30.0)

@@ -3,6 +3,7 @@ package com.lifted.endpoint
 import com.lifted.data.model.Platform
 import com.lifted.data.model.VideoState
 import com.lifted.data.websocket.ErrorMessage
+import com.lifted.data.websocket.NavigateAckMessage
 import com.lifted.data.websocket.NavigateUpdateMessage
 import com.lifted.data.websocket.PlatformChangedMessage
 import com.lifted.data.websocket.RoomCreatedMessage
@@ -331,6 +332,113 @@ class RoomRoutesTest {
 
             hostJob.join()
             guestJob.join()
+        }
+    }
+
+    @Test
+    fun `navigate with excludeSelf sends navigate_update and sync_update only to others, and navigate_ack with state to initiator`() = websocketTest { client ->
+        val roomIdDeferred = CompletableDeferred<String>()
+        val guestJoined = CompletableDeferred<Unit>()
+        val navigated = CompletableDeferred<Unit>()
+        val lateJoinerChecked = CompletableDeferred<Unit>()
+
+        coroutineScope {
+            val hostJob = launch {
+                client.webSocket("/ws") {
+                    send(Frame.Text("""{"type":"create_room","userName":"Host","platform":"youtube","currentTime":120.0}"""))
+                    val created = wsJson.decodeFromString<RoomCreatedMessage>((incoming.receive() as Frame.Text).readText())
+                    roomIdDeferred.complete(created.roomId)
+                    incoming.receive() // room_joined
+                    incoming.receive() // user_joined (Guest)
+                    guestJoined.complete(Unit)
+
+                    send(Frame.Text("""{"type":"navigate","url":"https://www.youtube.com/watch?v=here","currentTime":37.5,"excludeSelf":true}"""))
+
+                    // Initiator must NOT receive navigate_update or sync_update; it receives navigate_ack with the new state
+                    val ack = withTimeout(2000.milliseconds) {
+                        wsJson.decodeFromString<NavigateAckMessage>((incoming.receive() as Frame.Text).readText())
+                    }
+                    assertEquals("navigate_ack", ack.type)
+                    assertEquals(VideoState.PAUSED, ack.state)
+                    assertEquals(37.5, ack.currentTime)
+                    assertEquals(1L, ack.version)
+                    assertTrue(ack.updatedAt > 0L)
+                    assertTrue(ack.serverTime >= ack.updatedAt)
+                    navigated.complete(Unit)
+
+                    lateJoinerChecked.await()
+                }
+            }
+
+            val guestJob = launch {
+                val roomId = roomIdDeferred.await()
+                client.webSocket("/ws") {
+                    send(Frame.Text("""{"type":"join_room","roomId":"$roomId","userName":"Guest"}"""))
+                    incoming.receive() // room_joined
+                    guestJoined.await()
+
+                    val nav = withTimeout(2000.milliseconds) {
+                        wsJson.decodeFromString<NavigateUpdateMessage>((incoming.receive() as Frame.Text).readText())
+                    }
+                    assertEquals("https://www.youtube.com/watch?v=here", nav.url)
+
+                    val sync = withTimeout(2000.milliseconds) {
+                        wsJson.decodeFromString<SyncUpdateMessage>((incoming.receive() as Frame.Text).readText())
+                    }
+                    assertEquals(VideoState.PAUSED, sync.state)
+                    assertEquals(37.5, sync.currentTime)
+
+                    lateJoinerChecked.await()
+                }
+            }
+
+            val lateJoinerJob = launch {
+                val roomId = roomIdDeferred.await()
+                navigated.await()
+                client.webSocket("/ws") {
+                    send(Frame.Text("""{"type":"join_room","roomId":"$roomId","userName":"LateGuest"}"""))
+                    val joined = wsJson.decodeFromString<RoomJoinedMessage>((incoming.receive() as Frame.Text).readText())
+
+                    assertEquals(VideoState.PAUSED, joined.state)
+                    assertEquals(37.5, joined.currentTime)
+                    assertEquals(1L, joined.version)
+                    lateJoinerChecked.complete(Unit)
+                }
+            }
+
+            hostJob.join()
+            guestJob.join()
+            lateJoinerJob.join()
+        }
+    }
+
+    @Test
+    fun `navigate with excludeSelf and mismatched URL returns INVALID_URL error`() = websocketTest { client ->
+        client.webSocket("/ws") {
+            send(Frame.Text("""{"type":"create_room","userName":"Host","platform":"youtube"}"""))
+            incoming.receive() // room_created
+            incoming.receive() // room_joined
+
+            send(Frame.Text("""{"type":"navigate","url":"https://www.netflix.com/watch/123","currentTime":15.0,"excludeSelf":true}"""))
+            val error = wsJson.decodeFromString<ErrorMessage>((incoming.receive() as Frame.Text).readText())
+
+            assertEquals("error", error.type)
+            assertEquals("INVALID_URL", error.code)
+        }
+    }
+
+    @Test
+    fun `navigate and change_platform return NOT_IN_ROOM error when not in a room`() = websocketTest { client ->
+        client.webSocket("/ws") {
+            send(Frame.Text("""{"type":"navigate","url":"https://www.youtube.com/watch?v=abc","currentTime":10.0,"excludeSelf":true}"""))
+            val navError = wsJson.decodeFromString<ErrorMessage>((incoming.receive() as Frame.Text).readText())
+            assertEquals("error", navError.type)
+            assertEquals("NOT_IN_ROOM", navError.code)
+
+            send(Frame.Text("""{"type":"change_platform","platform":"netflix","url":"https://www.netflix.com/watch/123","currentTime":10.0}"""))
+            val platformError = wsJson.decodeFromString<ErrorMessage>((incoming.receive() as Frame.Text).readText())
+            assertEquals("error", platformError.type)
+            assertEquals("NOT_IN_ROOM", platformError.code)
         }
     }
 

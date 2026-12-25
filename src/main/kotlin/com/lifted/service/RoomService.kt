@@ -77,16 +77,17 @@ class RoomService(
         return room
     }
 
-    /** Switches the user's room to [url] and resets playback to paused at 0:00. */
-    fun navigate(userId: String, url: String): NavigateResult {
+    /** Switches the user's room to [url] and pauses playback at [currentTime]. */
+    fun navigate(userId: String, url: String, currentTime: Double = 0.0): NavigateResult {
         val room = getRoomForUser(userId) ?: return NavigateResult.NotInRoom
         if (url.length > MAX_URL_LENGTH || !room.platform.matchesUrl(url)) {
             return NavigateResult.InvalidUrl(room.platform)
         }
 
+        val cleanTime = sanitizeTime(currentTime)
         synchronized(room) {
             room.currentState = VideoState.PAUSED
-            room.currentTime = 0.0
+            room.currentTime = cleanTime
             room.updatedAt = clock()
             room.stateVersion++
         }
